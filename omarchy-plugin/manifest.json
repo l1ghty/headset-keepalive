@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "l1ght.headset-keepalive",
+  "name": "Headset Keep-Alive",
+  "version": "1.1.0",
+  "author": "l1ght",
+  "description": "Keeps a wireless headset awake with near-inaudible noise bursts; click to toggle",
+  "keepLoaded": true,
+  "kinds": [
+    "service",
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Headset Keep-Alive",
+    "description": "Turn the headset keep-alive on or off",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

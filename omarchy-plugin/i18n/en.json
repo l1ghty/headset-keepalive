@@ -1,0 +1,13 @@
+{
+  "tooltip.on": "Headset keep-alive is on",
+  "tooltip.off": "Headset keep-alive is off",
+  "tooltip.failed": "Headset keep-alive can't start",
+  "title": "Headset keep-alive",
+  "setting.interval": "Silence before a burst",
+  "setting.burst": "Burst length",
+  "setting.db": "Noise volume",
+  "setting.threshold": "Other sound counts from",
+  "unit.seconds": "%1 s",
+  "unit.decibels": "%1 dB",
+  "reset": "Reset to defaults"
+}

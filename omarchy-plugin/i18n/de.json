@@ -1,0 +1,13 @@
+{
+  "tooltip.on": "Headset-Wachhalter ist an",
+  "tooltip.off": "Headset-Wachhalter ist aus",
+  "tooltip.failed": "Headset-Wachhalter startet nicht",
+  "title": "Headset-Wachhalter",
+  "setting.interval": "Stille vor einem Rauschimpuls",
+  "setting.burst": "Länge des Rauschimpulses",
+  "setting.db": "Lautstärke des Rauschens",
+  "setting.threshold": "Anderer Ton zählt ab",
+  "unit.seconds": "%1 s",
+  "unit.decibels": "%1 dB",
+  "reset": "Zurücksetzen"
+}
