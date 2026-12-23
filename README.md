@@ -53,3 +53,7 @@ Optional ways to start it without the plugin or tray app; use only one at a time
 - `headset-keepalive.service`: systemd user service. Expects the script at `~/.local/bin/headset-keepalive.py`.
 - `51-no-suspend.conf`: WirePlumber setting that keeps audio outputs from suspending.
 - `start-keepalive-windows.bat`: runs the script on Windows without a console window.
+
+## License
+
+[MIT](LICENSE)
