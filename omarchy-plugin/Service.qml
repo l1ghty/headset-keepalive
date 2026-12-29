@@ -14,9 +14,9 @@ Item {
 
   // What the settings card offers.
   readonly property var choices: ({
-    interval: [5, 10, 20, 30, 60, 120],
+    interval: [5, 10, 20, 22, 24, 26, 28, 30, 60, 120],
     length: [2, 4, 8, 15],
-    volume: [-60, -50, -45, -40, -35],
+    volume: [-80, -75, -70, -65, -60, -55, -50, -45, -40, -35],
     threshold: [-80, -70, -60, -50]
   })
   readonly property var defaults: ({ interval: 30, length: 8, volume: -45, threshold: -70 })

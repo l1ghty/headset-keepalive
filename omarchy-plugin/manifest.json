@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "l1ght.headset-keepalive",
   "name": "Headset Keep-Alive",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": "l1ght",
   "description": "Keeps a wireless headset awake with soft chords in silence; click to toggle",
   "keepLoaded": true,

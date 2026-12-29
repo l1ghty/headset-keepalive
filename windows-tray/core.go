@@ -55,9 +55,9 @@ type option struct {
 }
 
 var options = []option{
-	{"Silence before the sound", "s", []float64{5, 10, 20, 30, 60, 120}, func(s *settings) *float64 { return &s.interval }},
+	{"Silence before the sound", "s", []float64{5, 10, 20, 22, 24, 26, 28, 30, 60, 120}, func(s *settings) *float64 { return &s.interval }},
 	{"Sound length", "s", []float64{2, 4, 8, 15}, func(s *settings) *float64 { return &s.burst }},
-	{"Volume", "dB", []float64{-60, -50, -45, -40, -35}, func(s *settings) *float64 { return &s.db }},
+	{"Volume", "dB", []float64{-80, -75, -70, -65, -60, -55, -50, -45, -40, -35}, func(s *settings) *float64 { return &s.db }},
 	{"Other sound counts from", "dB", []float64{-80, -70, -60, -50}, func(s *settings) *float64 { return &s.threshold }},
 }
 

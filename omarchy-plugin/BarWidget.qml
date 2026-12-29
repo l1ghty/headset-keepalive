@@ -60,6 +60,7 @@ BarWidget {
         Column {
           id: row
           required property string modelData
+          readonly property var choices: root.service ? root.service.choices[modelData] : []
           readonly property string unit: modelData === "interval" || modelData === "length" ? "unit.seconds" : "unit.decibels"
           spacing: Style.space(6)
 
@@ -70,14 +71,20 @@ BarWidget {
             font.family: Style.font.family
             font.pixelSize: Style.font.body
           }
-          ButtonGroup {
-            foreground: Commons.Color.popups.text
-            background: Commons.Color.popups.background
-            options: (root.service ? root.service.choices[row.modelData] : []).map(function(value) {
-              return { value: String(value), label: strings.t(row.unit).arg(Commons.I18n.formatNumber(value, value % 1 ? 1 : 0)) }
-            })
-            value: root.service ? String(root.service.settings[row.modelData]) : ""
-            onChanged: function(value) { root.service.change(row.modelData, Number(value)) }
+          // Five choices per line, so the card stays narrow.
+          Repeater {
+            model: Math.ceil(row.choices.length / 5)
+
+            ButtonGroup {
+              required property int index
+              foreground: Commons.Color.popups.text
+              background: Commons.Color.popups.background
+              options: row.choices.slice(index * 5, index * 5 + 5).map(function(value) {
+                return { value: String(value), label: strings.t(row.unit).arg(Commons.I18n.formatNumber(value, value % 1 ? 1 : 0)) }
+              })
+              value: root.service ? String(root.service.settings[row.modelData]) : ""
+              onChanged: function(value) { root.service.change(row.modelData, Number(value)) }
+            }
           }
         }
       }
