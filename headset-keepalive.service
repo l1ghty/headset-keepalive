@@ -1,10 +1,10 @@
 [Unit]
-Description=Short near-inaudible noise bursts that keep a wireless headset awake
+Description=Soft chords in silence that keep a wireless headset awake
 After=pipewire-pulse.service
 Wants=pipewire-pulse.service
 
 [Service]
-ExecStart=/usr/bin/python3 %h/.local/bin/headset-keepalive.py --interval 30 --burst 2 --db -60
+ExecStart=/usr/bin/python3 %h/.local/bin/headset-keepalive.py
 Restart=always
 RestartSec=3
 

@@ -1,5 +1,5 @@
-// Headset Keep-Alive: a Windows tray app that plays short, near-inaudible
-// noise bursts after a stretch of silence, so a wireless TV headset doesn't
+// Headset Keep-Alive: a Windows tray app that plays soft, slow
+// chords after a stretch of silence, so a wireless TV headset doesn't
 // switch off or re-level its volume.
 //
 // This file holds the parts that don't need Windows, so they can be tested
@@ -13,7 +13,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"math/rand"
 	"time"
 )
 
@@ -27,10 +26,10 @@ type settings struct {
 	threshold float64 // other sound above this level counts, dBFS
 }
 
-var defaults = settings{interval: 30, burst: 2, db: -60, threshold: -70}
+var defaults = settings{interval: 30, burst: 8, db: -45, threshold: -70}
 
 func (s settings) valid() bool {
-	return s.burst >= 0.2 && s.interval > s.burst && s.interval <= 600 &&
+	return s.burst >= 0.2 && s.burst <= 60 && s.interval >= 1 && s.interval <= 600 &&
 		s.db >= -90 && s.db <= -20 && s.threshold >= -90 && s.threshold <= -20
 }
 
@@ -56,9 +55,9 @@ type option struct {
 }
 
 var options = []option{
-	{"Silence before a burst", "s", []float64{5, 10, 20, 30, 60, 120}, func(s *settings) *float64 { return &s.interval }},
-	{"Burst length", "s", []float64{0.5, 1, 2, 4}, func(s *settings) *float64 { return &s.burst }},
-	{"Noise volume", "dB", []float64{-70, -65, -60, -55, -50}, func(s *settings) *float64 { return &s.db }},
+	{"Silence before the sound", "s", []float64{5, 10, 20, 30, 60, 120}, func(s *settings) *float64 { return &s.interval }},
+	{"Sound length", "s", []float64{2, 4, 8, 15}, func(s *settings) *float64 { return &s.burst }},
+	{"Volume", "dB", []float64{-60, -50, -45, -40, -35}, func(s *settings) *float64 { return &s.db }},
 	{"Other sound counts from", "dB", []float64{-80, -70, -60, -50}, func(s *settings) *float64 { return &s.threshold }},
 }
 
@@ -96,45 +95,47 @@ func (g *gate) step(now time.Time, peak float64) bool {
 	if now.Sub(g.last) < g.interval {
 		return false
 	}
-	g.last = now
+	g.last = now.Add(g.burst) // silence counts from its end
 	g.ownUntil = now.Add(g.burst + time.Second)
 	return true
 }
 
-// burstWAV returns a stereo 16-bit WAV of pink noise at db dBFS RMS, faded at
-// both ends so it never clicks.
-func burstWAV(length time.Duration, db float64) []byte {
+// chords are in Hz, lowest note first; each sound plays the next one.
+var chords = [][]float64{
+	{130.81, 196.00, 246.94, 293.66, 329.63}, // C major 9
+	{110.00, 164.81, 196.00, 246.94, 261.63}, // A minor 9
+	{87.31, 130.81, 164.81, 220.00, 261.63},  // F major 7
+	{98.00, 146.83, 220.00, 246.94, 329.63},  // G 6/9
+}
+
+// swell is a smooth ramp from 0 to 1.
+func swell(x float64) float64 {
+	return 0.5 - 0.5*math.Cos(math.Pi*max(0, min(1, x)))
+}
+
+// chordWAV returns a slow pad chord as a stereo 16-bit WAV at db dBFS RMS. The
+// notes drift in one after another and fade out together.
+func chordWAV(length time.Duration, db float64, chord []float64) []byte {
 	n := int(length.Seconds() * rate)
-	fade := min(rate/20, n/2)
-	pcm := make([]int16, 2*n)
-	for ch := range 2 {
-		rnd := rand.New(rand.NewSource(int64(ch + 1)))
-		x := make([]float64, n)
-		var b0, b1, b2, b3, b4, b5, b6, mean, sq float64
-		for i := range x { // Paul Kellet's pink noise filter
-			w := rnd.Float64()*2 - 1
-			b0 = 0.99886*b0 + w*0.0555179
-			b1 = 0.99332*b1 + w*0.0750759
-			b2 = 0.96900*b2 + w*0.1538520
-			b3 = 0.86650*b3 + w*0.3104856
-			b4 = 0.55000*b4 + w*0.5329522
-			b5 = -0.7616*b5 - w*0.0168980
-			x[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w*0.5362
-			b6 = w * 0.115926
-			mean += x[i] / float64(n)
-		}
-		for i := range x {
-			x[i] -= mean
-			sq += x[i] * x[i]
-		}
-		gain := math.Pow(10, db/20) * 32767 / math.Sqrt(sq/float64(n))
-		for i := range x {
-			s := x[i] * gain
-			if edge := min(i, n-1-i); edge < fade {
-				s *= 0.5 - 0.5*math.Cos(math.Pi*float64(edge)/float64(fade))
+	mix := make([]float64, 2*n)
+	var sq float64
+	for i := range n {
+		t := float64(i) / float64(n)
+		out := swell((1 - t) / 0.45)
+		for k, freq := range chord {
+			e := swell((t-0.05*float64(k))/0.35) * out / (1 + 0.35*float64(k))
+			for ch := range 2 { // slightly detuned left and right, for width
+				detune := 1 + float64(2*ch-1)*0.0008*float64(1+k%3)
+				p := 2 * math.Pi * freq * detune * float64(i) / rate
+				mix[2*i+ch] += e * (math.Sin(p) + 0.15*math.Sin(2*p))
 			}
-			pcm[2*i+ch] = int16(math.Round(max(-32768, min(32767, s))))
 		}
+		sq += mix[2*i]*mix[2*i] + mix[2*i+1]*mix[2*i+1]
+	}
+	gain := math.Pow(10, db/20) * 32767 / math.Sqrt(sq/float64(2*n))
+	pcm := make([]int16, 2*n)
+	for i, x := range mix {
+		pcm[i] = int16(math.Round(max(-32768, min(32767, x*gain))))
 	}
 	var out bytes.Buffer
 	put := func(v any) { binary.Write(&out, binary.LittleEndian, v) }

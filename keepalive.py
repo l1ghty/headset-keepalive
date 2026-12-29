@@ -1,33 +1,30 @@
 #!/usr/bin/env python3
 """
-headset-keepalive: play short, near-inaudible noise bursts so a wireless TV
+headset-keepalive: play soft, slow chords in silence so a wireless TV
 headset (e.g. Sennheiser RS 120-W) never sits in silence long enough to go
 into standby or re-level its volume.
 
 No dependencies beyond the Python standard library.
-  Linux:   listens to the output (`parec` on its monitor) and only plays a
-           burst after --interval seconds without other sound; plays through
+  Linux:   listens to the output (`parec` on its monitor) and only plays
+           after --interval seconds without other sound; plays through
            `pacat` (PipeWire / PulseAudio), else `pw-cat` on a plain timer
   Windows: reads the default output's level meter (the volume mixer's, via
-           ctypes/COM) and plays bursts with the built-in `winsound` module;
+           ctypes/COM) and plays with the built-in `winsound` module;
            falls back to a plain timer if the meter can't be opened
 
 Usage:
-  python3 keepalive.py                         # 2 s burst after 30 s of silence
-  python3 keepalive.py --verbose               # log each burst, for tuning
+  python3 keepalive.py                         # 8 s chord after 30 s of silence
+  python3 keepalive.py --verbose               # log each sound, for tuning
   python3 keepalive.py --always                # fixed timer instead
-  python3 keepalive.py --interval 10 --burst 1 # more often, shorter
-  python3 keepalive.py --interval 0            # continuous noise, no gaps
-  python3 keepalive.py --db -66                # quieter
-  python3 keepalive.py --color brown           # deeper rumble instead of pink
+  python3 keepalive.py --interval 0            # play without pauses
+  python3 keepalive.py --db -60                # near-inaudible
   python3 keepalive.py --device NAME           # Linux only: a specific sink
-  python3 keepalive.py --wav out.wav           # write one cycle as WAV and exit
+  python3 keepalive.py --wav out.wav           # write the chords as WAV and exit
 """
 import argparse
 import array
 import math
 import os
-import random
 import shutil
 import signal
 import subprocess
@@ -39,72 +36,61 @@ import wave
 
 RATE = 48000
 CHANNELS = 2
-CONTINUOUS_SECONDS = 10  # loop length in continuous mode; repeats are inaudible
-FADE_SECONDS = 0.05      # fade each burst in and out so it never clicks
+
+# Four soft chords in Hz, lowest note first; each sound plays the next one.
+CHORDS = [
+    (130.81, 196.00, 246.94, 293.66, 329.63),  # C major 9
+    (110.00, 164.81, 196.00, 246.94, 261.63),  # A minor 9
+    (87.31, 130.81, 164.81, 220.00, 261.63),   # F major 7
+    (98.00, 146.83, 220.00, 246.94, 329.63),   # G 6/9
+]
 
 
-def make_noise(color: str, n: int, seed: int) -> list:
-    """Return n mono float samples of the requested noise colour (unscaled)."""
-    rnd = random.Random(seed)
-    out = [0.0] * n
-    if color == "white":
-        for i in range(n):
-            out[i] = rnd.uniform(-1.0, 1.0)
-    elif color == "brown":
-        last = 0.0
-        for i in range(n):
-            last = (last + 0.02 * rnd.uniform(-1.0, 1.0)) / 1.02
-            out[i] = last
-    else:  # pink, Paul Kellet's refined filter
-        b0 = b1 = b2 = b3 = b4 = b5 = b6 = 0.0
-        for i in range(n):
-            w = rnd.uniform(-1.0, 1.0)
-            b0 = 0.99886 * b0 + w * 0.0555179
-            b1 = 0.99332 * b1 + w * 0.0750759
-            b2 = 0.96900 * b2 + w * 0.1538520
-            b3 = 0.86650 * b3 + w * 0.3104856
-            b4 = 0.55000 * b4 + w * 0.5329522
-            b5 = -0.7616 * b5 - w * 0.0168980
-            out[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362
-            b6 = w * 0.115926
-    mean = sum(out) / n  # remove DC so the transmitter sees no offset
-    return [s - mean for s in out]
+def swell(x: float) -> float:
+    """Smooth ramp from 0 to 1."""
+    x = max(0.0, min(1.0, x))
+    return 0.5 - 0.5 * math.cos(math.pi * x)
 
 
-def noise_pcm(db: float, color: str, n: int, fade: bool) -> array.array:
-    """Interleaved stereo s16 samples, RMS at `db` dBFS, optionally faded."""
-    target = 10 ** (db / 20.0) * 32767.0
-    fade_n = min(int(RATE * FADE_SECONDS), n // 2) if fade else 0
+def chord_pcm(db: float, length: float, chord: tuple) -> bytes:
+    """A slow pad chord, stereo s16le, RMS at `db` dBFS. The notes drift in one
+    after another and fade out together."""
+    n = int(RATE * length)
+    block = 64  # the envelope moves slowly, so it is interpolated per block
+    env = []
+    for k in range(n // block + 2):
+        t = k * block / n
+        out = swell((1 - t) / 0.45)
+        env.append([swell((t - 0.05 * i) / 0.35) * out / (1 + 0.35 * i)
+                    for i in range(len(chord))])
     chans = []
-    for seed in (1, 2):
-        ch = make_noise(color, n, seed)
-        g = target / (math.sqrt(sum(s * s for s in ch) / n) or 1.0)
-        for i in range(n):
-            s = ch[i] * g
-            if i < fade_n:
-                s *= 0.5 - 0.5 * math.cos(math.pi * i / fade_n)
-            elif i >= n - fade_n:
-                s *= 0.5 - 0.5 * math.cos(math.pi * (n - 1 - i) / fade_n)
-            ch[i] = max(-32768, min(32767, int(round(s))))
+    for side in (-1, 1):  # slightly detuned left and right, for width
+        ch = [0.0] * n
+        for i, freq in enumerate(chord):
+            w = 2 * math.pi * freq * (1 + side * 0.0008 * (1 + i % 3)) / RATE
+            sin = math.sin
+            for k in range(0, n, block):
+                e, step = env[k // block][i], 0.0
+                step = (env[k // block + 1][i] - e) / block
+                for j in range(k, min(k + block, n)):
+                    p = w * j
+                    ch[j] += e * (sin(p) + 0.15 * sin(2 * p))
+                    e += step
         chans.append(ch)
-    pcm = array.array("h")
-    for l, r in zip(*chans):
-        pcm.append(l)
-        pcm.append(r)
-    return pcm
-
-
-def build_cycle(db: float, color: str, interval: float, burst: float) -> bytes:
-    """One loop of audio: a burst followed by silence, or plain noise."""
-    if interval <= 0:
-        pcm = noise_pcm(db, color, RATE * CONTINUOUS_SECONDS, fade=False)
-    else:
-        pcm = noise_pcm(db, color, int(RATE * burst), fade=True)
-        gap = int(RATE * interval) - int(RATE * burst)
-        pcm.extend(array.array("h", bytes(gap * CHANNELS * 2)))
+    rms = math.sqrt(sum(math.sumprod(c, c) for c in chans) / (2 * n)) or 1.0
+    g = 10 ** (db / 20.0) * 32767.0 / rms
+    pcm = array.array("h", bytes(n * CHANNELS * 2))
+    for c, ch in enumerate(chans):
+        pcm[c::2] = array.array("h", [max(-32768, min(32767, round(s * g))) for s in ch])
     if sys.byteorder != "little":
         pcm.byteswap()
     return pcm.tobytes()
+
+
+def with_gaps(sounds: list, interval: float) -> bytes:
+    """All sounds in a row, each followed by `interval` seconds of silence."""
+    gap = bytes(int(RATE * interval) * CHANNELS * 2)
+    return b"".join(s + gap for s in sounds)
 
 
 def write_wav(path: str, pcm: bytes) -> None:
@@ -190,20 +176,19 @@ class OutputListener(threading.Thread):
             time.sleep(2)
 
 
-def run_linux_smart(burst: bytes, interval: float, device: str | None,
+def run_linux_smart(sounds: list, interval: float, device: str | None,
                     threshold_db: float, burst_db: float, verbose: bool) -> None:
     """Play a burst only after `interval` seconds without any other sound."""
     if not shutil.which("parec"):
-        print("parec not found: playing bursts on a timer instead.", flush=True)
-        run_linux_loop(burst + bytes(int(RATE * interval) * CHANNELS * 2
-                                     - len(burst)), device)
+        print("parec not found: playing on a timer instead.", flush=True)
+        run_linux_loop(with_gaps(sounds, interval), device)
         return
     listener = OutputListener(device, threshold_db, burst_db)
     listener.start()
     cmd = player_cmd(device)
     step = (RATE // 10) * CHANNELS * 2  # write 100 ms at a time
     silence = bytes(step)
-    burst_secs = len(burst) / (RATE * CHANNELS * 2)
+    burst_secs = len(sounds[0]) / (RATE * CHANNELS * 2)
     last_burst = time.monotonic()
     while True:  # restart the player if the audio server restarts
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
@@ -212,9 +197,11 @@ def run_linux_smart(burst: bytes, interval: float, device: str | None,
                 now = time.monotonic()
                 if now - max(listener.last_sound, last_burst) >= interval:
                     listener.ignore_own_until = now + burst_secs + 1.0
-                    last_burst = now
+                    last_burst = now + burst_secs  # silence counts from its end
                     if verbose:
-                        print(time.strftime("%H:%M:%S"), "burst", flush=True)
+                        print(time.strftime("%H:%M:%S"), "sound", flush=True)
+                    burst = sounds[0]
+                    sounds = sounds[1:] + [burst]
                     for i in range(0, len(burst), step):
                         proc.stdin.write(burst[i:i + step])
                 else:
@@ -307,24 +294,26 @@ class WindowsMeter:
             return 0.0
 
 
-def run_windows_smart(burst: bytes, fallback_cycle: bytes, interval: float,
+def run_windows_smart(sounds: list, interval: float,
                       threshold_db: float, burst_db: float, verbose: bool) -> None:
     """Play a burst only after `interval` seconds without any other sound."""
     import winsound
     try:
         meter = WindowsMeter()
     except OSError as e:
-        print(f"Windows audio meter unavailable ({e}): playing bursts on a timer "
+        print(f"Windows audio meter unavailable ({e}): playing on a timer "
               "instead.", flush=True)
-        run_windows(fallback_cycle)
+        run_windows(with_gaps(sounds, interval))
         return
-    path = os.path.join(tempfile.gettempdir(), "headset-keepalive-burst.wav")
-    write_wav(path, burst)
+    paths = []
+    for i, sound in enumerate(sounds):
+        paths.append(os.path.join(tempfile.gettempdir(), f"headset-keepalive-{i}.wav"))
+        write_wav(paths[i], sound)
     quiet = 10 ** (threshold_db / 20.0)
     # our own burst shows up in the meter too: its peak sits about 14 dB over
     # its RMS level, so during a burst only sound well above that counts
     loud = 10 ** ((burst_db + 20) / 20.0)
-    burst_secs = len(burst) / (RATE * CHANNELS * 2)
+    burst_secs = len(sounds[0]) / (RATE * CHANNELS * 2)
     last_sound = last_burst = time.monotonic()
     ignore_own_until = 0.0
     while True:
@@ -332,12 +321,13 @@ def run_windows_smart(burst: bytes, fallback_cycle: bytes, interval: float,
         if meter.peak() > (loud if now < ignore_own_until else quiet):
             last_sound = now
         if now - max(last_sound, last_burst) >= interval:
-            last_burst = now
+            last_burst = now + burst_secs  # silence counts from its end
             ignore_own_until = now + burst_secs + 1.0
             if verbose:
-                print(time.strftime("%H:%M:%S"), "burst", flush=True)
-            winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC
+                print(time.strftime("%H:%M:%S"), "sound", flush=True)
+            winsound.PlaySound(paths[0], winsound.SND_FILENAME | winsound.SND_ASYNC
                                | winsound.SND_NODEFAULT)
+            paths = paths[1:] + paths[:1]
         time.sleep(0.05)
 
 
@@ -358,60 +348,58 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--interval", type=float, default=30.0,
-                    help="seconds without other sound before a burst plays; with "
-                         "--always, seconds from burst to burst (default 30; "
-                         "0 = continuous noise)")
-    ap.add_argument("--burst", type=float, default=2.0,
-                    help="length of each burst in seconds (default 2)")
-    ap.add_argument("--db", type=float, default=-60.0,
-                    help="noise RMS level in dBFS (default -60; try -50 to -70)")
-    ap.add_argument("--color", choices=["pink", "brown", "white"], default="pink")
+                    help="seconds without other sound before the sound plays; with "
+                         "--always, always wait this long (default 30; "
+                         "0 = play without pauses)")
+    ap.add_argument("--burst", type=float, default=8.0,
+                    help="length of each sound in seconds (default 8)")
+    ap.add_argument("--db", type=float, default=-45.0,
+                    help="volume, RMS in dBFS (default -45; -60 is near-inaudible)")
     ap.add_argument("--device", help="Linux: sink name (see `pactl list short sinks`)")
     ap.add_argument("--threshold", type=float, default=-70.0,
                     help="other sound above this dBFS level counts as playing "
-                         "and holds bursts back (default -70)")
+                         "and holds the sound back (default -70)")
     ap.add_argument("--always", action="store_true",
-                    help="play bursts on a fixed timer, even over other sound")
+                    help="play on a fixed timer, even over other sound")
     ap.add_argument("--verbose", action="store_true",
-                    help="print a line each time a burst plays")
-    ap.add_argument("--wav", metavar="PATH", help="write one cycle as a WAV and exit")
+                    help="print a line each time the sound plays")
+    ap.add_argument("--wav", metavar="PATH", help="write all four chords as a WAV and exit")
     a = ap.parse_args()
     if not -90 <= a.db <= -20:
         sys.exit("--db must be between -90 and -20")
     if a.interval < 0 or a.interval > 600:
         sys.exit("--interval must be between 0 and 600 seconds")
-    if a.interval > 0 and not 0.2 <= a.burst < a.interval:
-        sys.exit("--burst must be at least 0.2 s and shorter than --interval")
+    if not 0.2 <= a.burst <= 60:
+        sys.exit("--burst must be between 0.2 and 60 seconds")
 
     # exit at once on Ctrl+C / stop; the players see EOF and quit by themselves
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: os._exit(0))
-    pcm = build_cycle(a.db, a.color, a.interval, a.burst)
+    sounds = [chord_pcm(a.db, a.burst, chord) for chord in CHORDS]
 
     if a.wav:
-        write_wav(a.wav, pcm)
+        write_wav(a.wav, b"".join(sounds))
         print(f"wrote {a.wav}")
         return
     smart = a.interval > 0 and not a.always
     if a.interval <= 0:
         mode = "continuous"
     elif smart:
-        mode = f"{a.burst:g} s burst after {a.interval:g} s without other sound"
+        mode = f"{a.burst:g} s after {a.interval:g} s without other sound"
     else:
-        mode = f"{a.burst:g} s burst every {a.interval:g} s"
-    print(f"headset-keepalive: {a.color} noise at {a.db:g} dBFS, {mode}. "
+        mode = f"{a.burst:g} s, then {a.interval:g} s pause"
+    print(f"headset-keepalive: soft chords at {a.db:g} dBFS, {mode}. "
           "Ctrl+C to stop.", flush=True)
-    burst = pcm[: int(RATE * a.burst) * CHANNELS * 2]
     try:
         if os.name == "nt" and smart:
-            run_windows_smart(burst, pcm, a.interval, a.threshold, a.db, a.verbose)
+            run_windows_smart(sounds, a.interval, a.threshold, a.db, a.verbose)
         elif os.name == "nt":
-            run_windows(pcm)
+            run_windows(with_gaps(sounds, a.interval))
         elif smart:
-            run_linux_smart(burst, a.interval, a.device, a.threshold, a.db,
+            run_linux_smart(sounds, a.interval, a.device, a.threshold, a.db,
                             a.verbose)
         else:
-            run_linux_loop(pcm, a.device)
+            run_linux_loop(with_gaps(sounds, a.interval), a.device)
     except KeyboardInterrupt:
         pass
 

@@ -149,7 +149,8 @@ func audioLoop() {
 		m    meter
 		used *settings
 		g    *gate
-		wav  []byte
+		wavs [][]byte
+		next int
 	)
 	wasOn := false
 	for ; ; time.Sleep(50 * time.Millisecond) {
@@ -158,7 +159,10 @@ func audioLoop() {
 			pPlaySound.Call(0, 0, 0) // cut off a burst that is playing
 		}
 		if want != used {
-			used, g, wav = want, newGate(*want), burstWAV(seconds(want.burst), want.db)
+			used, g, wavs = want, newGate(*want), nil
+			for _, c := range chords {
+				wavs = append(wavs, chordWAV(seconds(want.burst), want.db, c))
+			}
 			wasOn = false
 		}
 		now := time.Now()
@@ -167,7 +171,8 @@ func audioLoop() {
 		}
 		wasOn = on
 		if on && g.step(now, m.peak(now)) {
-			pPlaySound.Call(uintptr(unsafe.Pointer(&wav[0])), 0, async|noDefault|memory)
+			pPlaySound.Call(uintptr(unsafe.Pointer(&wavs[next][0])), 0, async|noDefault|memory)
+			next = (next + 1) % len(wavs)
 		}
 	}
 }
@@ -205,7 +210,7 @@ func writeString(key, name, value string) bool {
 
 func change(s settings) {
 	current.Store(&s)
-	if !writeString(settingsKey, "Settings", s.String()) {
+	if !writeString(settingsKey, "SoundSettings", s.String()) {
 		fail("Couldn't save the settings.")
 	}
 }
@@ -415,15 +420,20 @@ func main() {
 	runtime.LockOSThread() // windows belong to the thread that made them
 
 	// Values given on the command line are saved, like a choice in the menu.
-	s := parseSettings(readString(settingsKey, "Settings"))
+	s := parseSettings(readString(settingsKey, "SoundSettings"))
+	if old := readString(settingsKey, "Settings"); old != "" && readString(settingsKey, "SoundSettings") == "" {
+		// Version 1.0 played noise; its length and volume don't suit chords.
+		v1 := parseSettings(old)
+		s.interval, s.threshold = v1.interval, v1.threshold
+	}
 	saved := s
-	flag.Float64Var(&s.interval, "interval", s.interval, "seconds of silence before a burst")
-	flag.Float64Var(&s.burst, "burst", s.burst, "burst length in seconds")
-	flag.Float64Var(&s.db, "db", s.db, "burst level in dBFS")
+	flag.Float64Var(&s.interval, "interval", s.interval, "seconds of silence before the sound")
+	flag.Float64Var(&s.burst, "burst", s.burst, "length of the sound in seconds")
+	flag.Float64Var(&s.db, "db", s.db, "volume in dBFS")
 	flag.Float64Var(&s.threshold, "threshold", s.threshold, "other sound above this level counts")
 	flag.Parse()
 	if !s.valid() {
-		fail("Invalid settings. Allowed: --db and --threshold -90 to -20, --burst from 0.2 and shorter than --interval, --interval up to 600.")
+		fail("Invalid settings. Allowed: --db and --threshold -90 to -20, --burst 0.2 to 60, --interval 1 to 600.")
 		os.Exit(2)
 	}
 

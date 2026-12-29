@@ -55,12 +55,12 @@ BarWidget {
       }
 
       Repeater {
-        model: ["interval", "burst", "db", "threshold"]
+        model: ["interval", "length", "volume", "threshold"]
 
         Column {
           id: row
           required property string modelData
-          readonly property string unit: modelData === "interval" || modelData === "burst" ? "unit.seconds" : "unit.decibels"
+          readonly property string unit: modelData === "interval" || modelData === "length" ? "unit.seconds" : "unit.decibels"
           spacing: Style.space(6)
 
           Text {

@@ -15,8 +15,8 @@ func TestGate(t *testing.T) {
 	burstAt := time.Duration(-time.Hour)
 	for d := time.Duration(0); d < 180*time.Second; d += 50 * time.Millisecond {
 		peak := 0.0
-		if d >= burstAt && d < burstAt+2*time.Second {
-			peak = 0.005 // our own burst in the meter
+		if d >= burstAt && d < burstAt+8*time.Second {
+			peak = 0.02 // our own burst in the meter
 		}
 		if d >= 50*time.Second && d < 100*time.Second {
 			peak = 0.1 // a game
@@ -26,7 +26,7 @@ func TestGate(t *testing.T) {
 			got = append(got, int(d.Seconds()))
 		}
 	}
-	want := []int{30, 129, 159}
+	want := []int{30, 129, 167}
 	if len(got) != len(want) {
 		t.Fatalf("bursts at %v, want %v", got, want)
 	}
@@ -37,8 +37,8 @@ func TestGate(t *testing.T) {
 	}
 }
 
-func TestBurstWAV(t *testing.T) {
-	w := burstWAV(2*time.Second, -60)
+func TestChordWAV(t *testing.T) {
+	w := chordWAV(2*time.Second, -45, chords[0])
 	if len(w) != 44+2*rate*4 || string(w[:4]) != "RIFF" || string(w[36:40]) != "data" ||
 		binary.LittleEndian.Uint32(w[4:]) != uint32(len(w)-8) {
 		t.Fatal("bad WAV header or length")
@@ -50,7 +50,7 @@ func TestBurstWAV(t *testing.T) {
 		sq += s * s
 		peak = max(peak, math.Abs(s))
 	}
-	if db := 10 * math.Log10(sq/float64(n)); math.Abs(db+60) > 0.5 {
+	if db := 10 * math.Log10(sq/float64(n)); math.Abs(db+45) > 0.5 {
 		t.Fatalf("level %.1f dBFS", db)
 	}
 	if g := newGate(defaults); peak >= g.loud {
@@ -71,7 +71,7 @@ func TestSettings(t *testing.T) {
 	if got := parseSettings(want.String()); got != want {
 		t.Fatalf("got %v, want %v", got, want)
 	}
-	for _, bad := range []string{"", "junk", "30 2", "1 2 -60 -70", "30 2 0 -70", "NaN 2 -60 -70"} {
+	for _, bad := range []string{"", "junk", "30 2", "0 2 -60 -70", "30 2 0 -70", "NaN 2 -60 -70"} {
 		if got := parseSettings(bad); got != defaults {
 			t.Fatalf("%q gave %v", bad, got)
 		}

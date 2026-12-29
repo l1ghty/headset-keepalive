@@ -15,11 +15,11 @@ Item {
   // What the settings card offers.
   readonly property var choices: ({
     interval: [5, 10, 20, 30, 60, 120],
-    burst: [0.5, 1, 2, 4],
-    db: [-70, -65, -60, -55, -50],
+    length: [2, 4, 8, 15],
+    volume: [-60, -50, -45, -40, -35],
     threshold: [-80, -70, -60, -50]
   })
-  readonly property var defaults: ({ interval: 30, burst: 2, db: -60, threshold: -70 })
+  readonly property var defaults: ({ interval: 30, length: 8, volume: -45, threshold: -70 })
   property var settings: defaults
 
   // On whenever the shell starts.
@@ -40,9 +40,8 @@ Item {
       var value = data ? data[key] : undefined
       return typeof value === "number" && value >= low && value <= high ? value : root.defaults[key]
     }
-    var next = { interval: pick("interval", 1, 600), burst: pick("burst", 0.2, 60),
-                 db: pick("db", -90, -20), threshold: pick("threshold", -90, -20) }
-    return next.burst < next.interval ? next : root.defaults
+    return { interval: pick("interval", 1, 600), length: pick("length", 0.2, 60),
+                 volume: pick("volume", -90, -20), threshold: pick("threshold", -90, -20) }
   }
 
   function apply(data) {
@@ -101,8 +100,8 @@ Item {
     id: player
     // setpriv stops the script if the shell dies without cleaning up.
     command: ["setpriv", "--pdeathsig", "TERM", "/usr/bin/python3", root.script,
-              "--interval", String(root.settings.interval), "--burst", String(root.settings.burst),
-              "--db", String(root.settings.db), "--threshold", String(root.settings.threshold)]
+              "--interval", String(root.settings.interval), "--burst", String(root.settings.length),
+              "--db", String(root.settings.volume), "--threshold", String(root.settings.threshold)]
     onStarted: healthy.restart()
     onExited: function(exitCode, exitStatus) {
       healthy.stop()
